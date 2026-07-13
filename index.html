@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+    <meta charset="UTF-8">
+    <title>SSE Demo - 打字机效果</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background: #f5f5f5; display: flex; justify-content: center; padding-top: 60px; }
+        .chat-box { width: 500px; background: #fff; border-radius: 12px; box-shadow: 0 2px 12px rgba(0,0,0,0.1); overflow: hidden; }
+        .header { background: #1677ff; color: #fff; padding: 16px 20px; font-size: 16px; font-weight: 600; }
+        .messages { padding: 20px; min-height: 200px; max-height: 400px; overflow-y: auto; }
+        .msg { margin-bottom: 12px; padding: 10px 14px; border-radius: 8px; font-size: 15px; line-height: 1.6; }
+        .msg.user { background: #e6f4ff; color: #1677ff; text-align: right; }
+        .msg.bot { background: #f5f5f5; color: #333; }
+        .msg.bot .cursor { display: inline-block; width: 2px; height: 16px; background: #1677ff; margin-left: 2px; vertical-align: text-bottom; animation: blink 0.8s infinite; }
+        @keyframes blink { 50% { opacity: 0; } }
+        .input-area { display: flex; padding: 16px 20px; border-top: 1px solid #eee; gap: 10px; }
+        .input-area input { flex: 1; padding: 10px 14px; border: 1px solid #d9d9d9; border-radius: 8px; font-size: 14px; outline: none; }
+        .input-area input:focus { border-color: #1677ff; }
+        .input-area button { padding: 10px 24px; background: #1677ff; color: #fff; border: none; border-radius: 8px; font-size: 14px; cursor: pointer; }
+        .input-area button:disabled { background: #ccc; cursor: not-allowed; }
+        .status { padding: 0 20px 12px; font-size: 12px; color: #999; }
+    </style>
+</head>
+<body>
+    <div class="chat-box">
+        <div class="header">SSE Demo - 打字机效果</div>
+        <div class="messages" id="messages"></div>
+        <div class="status" id="status">就绪</div>
+        <div class="input-area">
+            <input id="input" placeholder="输入消息..." value="介绍一下Java">
+            <button id="sendBtn" onclick="send()">发送</button>
+        </div>
+    </div>
+
+    <script>
+        const messages = document.getElementById('messages');
+        const statusEl = document.getElementById('status');
+        const input = document.getElementById('input');
+        const sendBtn = document.getElementById('sendBtn');
+
+        // ============================================================
+        // 核心：用 fetch + ReadableStream 消费 SSE（支持 POST 请求）
+        // ============================================================
+        async function send() {
+            const text = input.value.trim();
+            if (!text) return;
+
+            // UI 状态
+            sendBtn.disabled = true;
+            statusEl.textContent = '连接中...';
+            messages.innerHTML += `<div class="msg user">${text}</div>`;
+
+            // 插入 bot 消息占位
+            const botMsg = document.createElement('div');
+            botMsg.className = 'msg bot';
+            botMsg.innerHTML = '<span class="cursor"></span>';
+            messages.appendChild(botMsg);
+            messages.scrollTop = messages.scrollHeight;
+
+            let answer = '';
+
+            try {
+                // ① 发起 POST 请求，后端返回 text/event-stream
+                const response = await fetch('http://localhost:8080/chat', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ message: text }),
+                });
+
+                // ② 获取响应体的 ReadableStream
+                const reader = response.body.getReader();
+                const decoder = new TextDecoder();
+                let buffer = '';  // 缓冲区，处理不完整的 SSE 消息
+
+                statusEl.textContent = '接收中...';
+
+                while (true) {
+                    // ③ 逐块读取数据
+                    const { done, value } = await reader.read();
+                    if (done) break;
+
+                    // ④ 把二进制数据解码为文本，追加到缓冲区
+                    buffer += decoder.decode(value, { stream: true });
+
+                    // ⑤ 按 "\n\n" 分割 SSE 消息（协议规定的消息边界）
+                    const lines = buffer.split('\n\n');
+                    buffer = lines.pop(); // 最后一个可能是不完整的，留到下次处理
+
+                    for (const line of lines) {
+                        if (!line.trim()) continue;
+
+                        // ⑥ 解析 SSE 格式：每行是 "data: {...}" 或 "event: xxx"
+                        const dataMatch = line.match(/^data:\s*(.+)$/m);
+                        if (!dataMatch) continue;
+
+                        try {
+                            const data = JSON.parse(dataMatch[1]);
+
+                            // ⑦ 检查结束标志
+                            if (data.done) {
+                                statusEl.textContent = '完成';
+                                break;
+                            }
+
+                            // ⑧ 拼接流式文本，实现打字机效果
+                            answer += data.content;
+                            botMsg.innerHTML = answer + '<span class="cursor"></span>';
+                            messages.scrollTop = messages.scrollHeight;
+
+                        } catch (e) {
+                            console.warn('JSON 解析失败:', dataMatch[1]);
+                        }
+                    }
+                }
+
+            } catch (err) {
+                statusEl.textContent = '错误: ' + err.message;
+                botMsg.innerHTML = '❌ 请求失败: ' + err.message;
+            } finally {
+                // 移除光标动画
+                botMsg.innerHTML = answer;
+                sendBtn.disabled = false;
+                if (statusEl.textContent === '接收中...') {
+                    statusEl.textContent = '就绪';
+                }
+            }
+        }
+
+        // 回车发送
+        input.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') send();
+        });
+    </script>
+</body>
+</html>
