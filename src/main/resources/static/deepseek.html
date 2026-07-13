@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+    <meta charset="UTF-8">
+    <title>SSE Demo - DeepSeek Chat</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background: #f5f5f5; display: flex; justify-content: center; padding-top: 30px; }
+        .chat-box { width: 600px; background: #fff; border-radius: 12px; box-shadow: 0 2px 12px rgba(0,0,0,0.1); overflow: hidden; display: flex; flex-direction: column; height: 85vh; }
+
+        .header { background: linear-gradient(135deg, #4f46e5, #7c3aed); color: #fff; padding: 16px 20px; font-size: 16px; font-weight: 600; display: flex; justify-content: space-between; align-items: center; }
+        .header a { color: rgba(255,255,255,0.8); text-decoration: none; font-size: 13px; font-weight: 400; }
+        .header a:hover { color: #fff; }
+
+        .messages { flex: 1; padding: 20px; overflow-y: auto; }
+        .msg { margin-bottom: 16px; display: flex; }
+        .msg.user { justify-content: flex-end; }
+        .msg .bubble { max-width: 80%; padding: 10px 14px; border-radius: 12px; font-size: 14px; line-height: 1.7; white-space: pre-wrap; word-break: break-word; }
+        .msg.user .bubble { background: #4f46e5; color: #fff; border-bottom-right-radius: 4px; }
+        .msg.bot .bubble { background: #f5f5f5; color: #333; border-bottom-left-radius: 4px; }
+        .msg.bot .bubble .cursor { display: inline-block; width: 2px; height: 14px; background: #4f46e5; margin-left: 1px; vertical-align: text-bottom; animation: blink 0.8s infinite; }
+        .msg.system .bubble { background: #fef3c7; color: #92400e; font-size: 12px; max-width: 100%; text-align: center; }
+        .msg.error .bubble { background: #fee2e2; color: #991b1b; font-size: 13px; }
+
+        @keyframes blink { 50% { opacity: 0; } }
+
+        .input-area { display: flex; padding: 16px 20px; border-top: 1px solid #eee; gap: 10px; }
+        .input-area textarea { flex: 1; padding: 10px 14px; border: 1px solid #d9d9d9; border-radius: 8px; font-size: 14px; outline: none; resize: none; height: 42px; font-family: inherit; }
+        .input-area textarea:focus { border-color: #4f46e5; }
+        .input-area button { padding: 10px 24px; background: #4f46e5; color: #fff; border: none; border-radius: 8px; font-size: 14px; cursor: pointer; }
+        .input-area button:disabled { background: #ccc; cursor: not-allowed; }
+
+        .status { padding: 0 20px 8px; font-size: 12px; color: #999; }
+    </style>
+</head>
+<body>
+    <div class="chat-box">
+        <div class="header">
+            <span>DeepSeek Chat (SSE)</span>
+            <a href="/index.html">← 返回 Demo</a>
+        </div>
+        <div class="messages" id="messages">
+            <div class="msg system"><div class="bubble">💡 对话历史会保持在页面中，支持多轮对话。刷新页面清空。</div></div>
+        </div>
+        <div class="status" id="status">就绪</div>
+        <div class="input-area">
+            <textarea id="input" placeholder="输入消息... (Enter 发送, Shift+Enter 换行)"></textarea>
+            <button id="sendBtn" onclick="send()">发送</button>
+        </div>
+    </div>
+
+    <script>
+        const messagesEl = document.getElementById('messages');
+        const statusEl = document.getElementById('status');
+        const input = document.getElementById('input');
+        const sendBtn = document.getElementById('sendBtn');
+
+        // 对话历史（多轮对话的关键）
+        const chatHistory = [
+            { role: 'system', content: '你是一个有帮助的AI助手。' }
+        ];
+
+        // 自动调整输入框高度
+        input.addEventListener('input', () => {
+            input.style.height = 'auto';
+            input.style.height = Math.min(input.scrollHeight, 120) + 'px';
+        });
+
+        // Enter 发送, Shift+Enter 换行
+        input.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter' && !e.shiftKey) {
+                e.preventDefault();
+                send();
+            }
+        });
+
+        // ============================================================
+        // 核心：发送消息并消费 SSE 流
+        // ============================================================
+        async function send() {
+            const text = input.value.trim();
+            if (!text) return;
+
+            input.value = '';
+            input.style.height = '42px';
+            sendBtn.disabled = true;
+            statusEl.textContent = '正在连接 DeepSeek...';
+
+            // 显示用户消息
+            addMessage('user', text);
+
+            // 添加到对话历史
+            chatHistory.push({ role: 'user', content: text });
+
+            // 插入 bot 消息占位
+            const botBubble = addMessage('bot', '', true);
+            let answer = '';
+
+            try {
+                // ① 发 POST 请求到后端 /deepseek
+                //    后端会转发给 DeepSeek API（stream: true）
+                //    后端返回的也是 SSE 流
+                const response = await fetch('/deepseek', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ messages: chatHistory }),
+                });
+
+                // ② 读取 SSE 流（和之前的 Demo 完全一样的方式）
+                const reader = response.body.getReader();
+                const decoder = new TextDecoder();
+                let buffer = '';
+
+                statusEl.textContent = '接收中...';
+
+                while (true) {
+                    const { done, value } = await reader.read();
+                    if (done) break;
+
+                    buffer += decoder.decode(value, { stream: true });
+
+                    // 按 \n\n 分割 SSE 消息
+                    const parts = buffer.split('\n\n');
+                    buffer = parts.pop();
+
+                    for (const part of parts) {
+                        if (!part.trim()) continue;
+
+                        // 解析 data: {...}
+                        const dataMatch = part.match(/^data:\s*(.+)$/m);
+                        if (!dataMatch) continue;
+
+                        try {
+                            const data = JSON.parse(dataMatch[1]);
+
+                            // 错误处理
+                            if (data.error) {
+                                botBubble.className = 'msg error';
+                                botBubble.querySelector('.bubble').textContent = '❌ ' + data.error;
+                                return;
+                            }
+
+                            // 结束
+                            if (data.done) {
+                                statusEl.textContent = '完成';
+                                break;
+                            }
+
+                            // ③ 拼接 DeepSeek 返回的 token
+                            answer += data.content;
+                            botBubble.querySelector('.bubble').innerHTML = escapeHtml(answer) + '<span class="cursor"></span>';
+                            messagesEl.scrollTop = messagesEl.scrollHeight;
+
+                        } catch (e) {
+                            console.warn('解析失败:', dataMatch[1]);
+                        }
+                    }
+                }
+
+                // 回答完成，加入对话历史
+                if (answer) {
+                    chatHistory.push({ role: 'assistant', content: answer });
+                }
+
+            } catch (err) {
+                statusEl.textContent = '错误';
+                botBubble.className = 'msg error';
+                botBubble.querySelector('.bubble').textContent = '❌ ' + err.message;
+            } finally {
+                // 移除光标
+                const bubble = botBubble.querySelector('.bubble');
+                if (bubble && !botBubble.classList.contains('error')) {
+                    bubble.innerHTML = escapeHtml(answer);
+                }
+                sendBtn.disabled = false;
+                if (statusEl.textContent === '接收中...') statusEl.textContent = '就绪';
+            }
+        }
+
+        // 添加消息到页面
+        function addMessage(role, content, isStreaming = false) {
+            const div = document.createElement('div');
+            div.className = `msg ${role}`;
+            const bubble = document.createElement('div');
+            bubble.className = 'bubble';
+            if (isStreaming) {
+                bubble.innerHTML = '<span class="cursor"></span>';
+            } else {
+                bubble.textContent = content;
+            }
+            div.appendChild(bubble);
+            messagesEl.appendChild(div);
+            messagesEl.scrollTop = messagesEl.scrollHeight;
+            return div;
+        }
+
+        // 防 XSS 转义
+        function escapeHtml(str) {
+            return str.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+        }
+    </script>
+</body>
+</html>
