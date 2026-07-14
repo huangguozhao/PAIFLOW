@@ -50,23 +50,29 @@ public class SseDemoApplication {
         ExecutorService executor = Executors.newSingleThreadExecutor();
         executor.execute(() -> {
             try {
-                // 模拟 LLM 返回的流式文本
-                String[] words = {"你", "好", "！", "我", "是", "AI", "助", "手", "，", "很", "高", "兴", "认", "识", "你", "！"};
+                // 模拟 LLM 返回的流式文本（逐字推送，打字机效果）
+                String text = "Java 是一门面向对象的编程语言，由 Sun Microsystems 的 James Gosling 于 1995 年开发。"
+                    + "它的设计理念是「一次编写，到处运行」（Write Once, Run Anywhere），这得益于 Java 虚拟机（JVM）的跨平台特性。"
+                    + "Java 的主要特点包括：面向对象、平台无关、自动垃圾回收、强类型、丰富的生态系统。"
+                    + "目前 Java 最新 LTS 版本是 JDK 21，引入了虚拟线程、模式匹配、Record 类等新特性。"
+                    + "Java 广泛应用于企业级后端、Android 开发、大数据处理和金融系统，是全球使用最广泛的编程语言之一。";
 
-                for (int i = 0; i < words.length; i++) {
-                    // 3. 构建 JSON 数据
+                for (int i = 0; i < text.length(); i++) {
+                    String ch = String.valueOf(text.charAt(i));
+                    // 转义 JSON 特殊字符
+                    if (ch.equals("\"")) ch = "\\\"";
+                    if (ch.equals("\n")) ch = "\\n";
+
                     String json = String.format(
                         "{\"content\": \"%s\", \"index\": %d, \"total\": %d}",
-                        words[i], i + 1, words.length
+                        ch, i + 1, text.length()
                     );
 
-                    // 4. 发送 SSE 事件 —— 这是最关键的一行
-                    //    浏览器收到的原始数据是: data: {"content": "你", ...}\n\n
                     emitter.send(SseEmitter.event()
-                            .name("message")       // 事件名（前端用 event 字段匹配）
-                            .data(json));           // 数据内容
+                            .name("message")
+                            .data(json));
 
-                    Thread.sleep(200); // 模拟延迟
+                    Thread.sleep(50); // 每个字 50ms，接近真实 LLM 速度
                 }
 
                 // 5. 发送结束标志

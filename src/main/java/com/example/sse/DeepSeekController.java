@@ -3,7 +3,6 @@ package com.example.sse;
 import com.alibaba.fastjson2.JSON;
 import com.alibaba.fastjson2.JSONArray;
 import com.alibaba.fastjson2.JSONObject;
-import okhttp3.*;
 import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
@@ -23,7 +22,7 @@ public class DeepSeekController {
     private static final String API_KEY = "sk-69cafe0ce4824047b18802f54c21861d";
 
     // OkHttp 客户端（复用连接，超时 5 分钟等待 LLM 长回复）
-    private static final OkHttpClient CLIENT = new OkHttpClient.Builder()
+    private static final okhttp3.OkHttpClient CLIENT = new okhttp3.OkHttpClient.Builder()
             .connectTimeout(30, TimeUnit.SECONDS)
             .readTimeout(5, TimeUnit.MINUTES)
             .writeTimeout(30, TimeUnit.SECONDS)
@@ -47,7 +46,7 @@ public class DeepSeekController {
 
         ExecutorService executor = Executors.newSingleThreadExecutor();
         executor.execute(() -> {
-            Response response = null;
+            okhttp3.Response response = null;
             try {
                 // ============================================================
                 // 1. 构建对 DeepSeek 的请求
@@ -67,13 +66,15 @@ public class DeepSeekController {
                 }
                 body.put("messages", messages);
 
-                Request deepseekReq = new Request.Builder()
+                okhttp3.RequestBody reqBody = okhttp3.RequestBody.create(
+                        body.toJSONString(),
+                        okhttp3.MediaType.parse("application/json"));
+
+                okhttp3.Request deepseekReq = new okhttp3.Request.Builder()
                         .url(DEEPSEEK_URL)
                         .header("Authorization", "Bearer " + API_KEY)
                         .header("Content-Type", "application/json")
-                        .post(RequestBody.create(
-                                body.toJSONString(),
-                                okhttp3.MediaType.parse("application/json")))
+                        .post(reqBody)
                         .build();
 
                 // ============================================================
@@ -98,7 +99,7 @@ public class DeepSeekController {
                 //
                 // ============================================================
                 BufferedReader reader = new BufferedReader(
-                        new InputStreamReader(response.body().byteStream()));
+                        new InputStreamReader(response.body().byteStream(), java.nio.charset.StandardCharsets.UTF_8));
 
                 String line;
                 while ((line = reader.readLine()) != null) {
